@@ -3,6 +3,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { DEFAULT_LANGUAGE, type Language } from '../i18n/types';
 import { HOSTED_WEB } from '../config/hosted-web';
 import { createSyncScheduler, type SyncScheduler } from '../sync/scheduler';
+import { HostedAccountVerifiedContext } from '../sync/hosted-account-context';
 import React, {
   createContext,
   useCallback,
@@ -35,6 +36,7 @@ import { getSettings, updateSettings } from '../database/settings';
 import { getSyncState, updateSyncState } from '../database/syncState';
 import { isValidApiKey, normalizeSupabaseUrl } from '../services/sync-service';
 import {
+  closeMonth as persistCloseMonth,
   createPlannedMonth,
   getAllMonths,
   getMonth,
@@ -202,6 +204,7 @@ interface AppData {
   refresh: () => Promise<void>;
   syncSharedAndRefresh: () => Promise<void>;
   syncPersonalAndRefresh: () => Promise<void>;
+  syncHostedAndRefresh: () => Promise<void>;
 }
 
 const DataContext = createContext<AppData | null>(null);
@@ -220,8 +223,7 @@ async function settleMonth(
   if (!dashboard) {
     return false;
   }
-  const { closeMonth: persistCloseMonthFn } = await import('../database/months');
-  const closed = await persistCloseMonthFn(
+  const closed = await persistCloseMonth(
     monthKey,
     dashboard.reserveProjection.endingReserveCents,
     db,
@@ -343,6 +345,8 @@ async function buildDashboard(monthKey: MonthKey): Promise<MonthDashboard | null
 }
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
+  const accountVerified = useContext(HostedAccountVerifiedContext);
+  const hostedClosingsReady = useRef(!HOSTED_WEB);
   const initialHostedLoad = useRef(true);
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<Settings>({
@@ -378,7 +382,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const loadLocal = useCallback(async () => {
     const db = await getDatabase();
-    const monthKey = await catchUpOnClosings(db, dayjs());
+    // Cached web data can be shown immediately, but must not settle financial
+    // history until both shared and personal changes have been reconciled.
+    const monthKey = hostedClosingsReady.current
+      ? await catchUpOnClosings(db, dayjs())
+      : resolveActiveMonth(await getAllMonths(db), currentMonthKey()).monthKey;
 
     const nextSettings = await getSettings(db);
     setSettings(nextSettings);
@@ -398,7 +406,28 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const backgroundSync = useRef<SyncScheduler | null>(null);
+  const hostedSyncInFlight = useRef<Promise<void> | null>(null);
   const synchronize = useCallback(async () => {
+    if (HOSTED_WEB) {
+      if (!accountVerified) return;
+      if (hostedSyncInFlight.current) return hostedSyncInFlight.current;
+      const operation = (async () => {
+        try {
+          const shared = await syncSharedChanges();
+          const personal = await syncPersonalChanges();
+          if (shared && personal) hostedClosingsReady.current = true;
+        } finally {
+          await loadLocal();
+        }
+      })();
+      hostedSyncInFlight.current = operation;
+      try {
+        await operation;
+      } finally {
+        hostedSyncInFlight.current = null;
+      }
+      return;
+    }
     let changed = false;
     try {
       changed = Boolean(await syncPersonalChanges()) || changed;
@@ -411,7 +440,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       // The sync state records the failure.
     }
     if (changed) await loadLocal();
-  }, [loadLocal]);
+  }, [accountVerified, loadLocal]);
 
   useEffect(() => {
     const scheduler = createSyncScheduler(synchronize);
@@ -435,22 +464,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   // (push + pull + reconcile mirrors) and then re-read the personal dataset so
   // mirrored amounts updated on another device show up immediately.
   const syncSharedAndRefresh = useCallback(async () => {
+    if (HOSTED_WEB) return synchronize();
     const outcome = await syncSharedChanges();
     if (outcome) {
       await loadLocal();
     }
-  }, [loadLocal]);
+  }, [loadLocal, synchronize]);
 
   // Pull-to-refresh entry point for the personal tabs: push the local outbox
   // and pull any personal changes made on another device, then re-read the
   // dataset so new rows appear immediately. The full `syncNow` stays in
   // Settings as the repair path.
   const syncPersonalAndRefresh = useCallback(async () => {
+    if (HOSTED_WEB) return synchronize();
     const outcome = await syncPersonalChanges();
     if (outcome) {
       await loadLocal();
     }
-  }, [loadLocal]);
+  }, [loadLocal, synchronize]);
 
   useEffect(() => {
     let active = true;
@@ -700,8 +731,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       refresh,
       syncSharedAndRefresh,
       syncPersonalAndRefresh,
+      syncHostedAndRefresh: synchronize,
     };
-  }, [ready, settings, syncState, recentTransactions, currentMonth, currentDashboard, pendingMonthKey, allFixedExpenses, budgets, allSubscriptions, allMonths, reserveHistory, activeMonthKey, refresh, syncSharedAndRefresh, syncPersonalAndRefresh]);
+  }, [ready, settings, syncState, recentTransactions, currentMonth, currentDashboard, pendingMonthKey, allFixedExpenses, budgets, allSubscriptions, allMonths, reserveHistory, activeMonthKey, refresh, syncSharedAndRefresh, syncPersonalAndRefresh, synchronize]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

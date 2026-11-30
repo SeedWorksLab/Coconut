@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { useContext } from 'react';
 import * as ReactNative from 'react-native';
 import { HostedWebGate } from '../../src/components/hosted-web-gate.web';
 import { darkTheme, lightTheme } from '../../src/theme';
 import { getHostedAccountClient } from '../../src/sync/hosted-account-client';
 import { openHostedAccountCache } from '../../src/sync/hosted-bootstrap';
 import { BrowserDatabaseError } from '../../src/database/database-access-error';
+import { HostedAccountVerifiedContext } from '../../src/sync/hosted-account-context';
 
 jest.mock('../../src/config/hosted-web', () => ({ HOSTED_WEB: true }));
 jest.mock('../../src/sync/auth-storage', () => ({ SEEDWORKS_AUTH_STORAGE_KEY: 'test-auth' }));
@@ -83,5 +85,81 @@ it('offers reload rather than retrying a damaged SQLite worker', async () => {
   expect(screen.queryByText('Try again')).toBeNull();
   expect(screen.queryByText('Sign in with SeedWorks')).toBeNull();
   await fireEvent.press(screen.getByText('Reload Coconut'));
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+function AccountContent() {
+  const verified = useContext(HostedAccountVerifiedContext);
+  return <ReactNative.Text>{verified ? 'Verified account data' : 'Cached account data'}</ReactNative.Text>;
+}
+
+it('shows cached data while server verification is still pending', async () => {
+  signedInBrowser();
+  let finish!: (value: unknown) => void;
+  const client = getHostedAccountClient()!;
+  jest.mocked(client.auth.getUser).mockImplementationOnce(() => new Promise((resolve) => {
+    finish = resolve;
+  }) as never);
+  jest.mocked(openHostedAccountCache).mockResolvedValue(undefined);
+  await render(<HostedWebGate><AccountContent /></HostedWebGate>);
+  await waitFor(() => expect(screen.getByText('Cached account data')).toBeTruthy());
+  expect(screen.queryByTestId('hosted-web-gate')).toBeNull();
+  await act(async () => {
+    finish({ data: { user: { id: '11111111-1111-4111-8111-111111111111' } } });
+  });
+  expect(screen.getByText('Verified account data')).toBeTruthy();
+});
+
+it('keeps cached data usable when account verification has a network failure', async () => {
+  signedInBrowser();
+  jest.mocked(getHostedAccountClient()!.auth.getUser).mockRejectedValueOnce(new Error('Network unavailable'));
+  jest.mocked(openHostedAccountCache).mockResolvedValue(undefined);
+  await render(<HostedWebGate><AccountContent /></HostedWebGate>);
+  await waitFor(() => expect(screen.getByText('Cached account data')).toBeTruthy());
+  expect(screen.queryByTestId('hosted-web-gate')).toBeNull();
+});
+
+it('hides cached financial data when server verification rejects the session', async () => {
+  signedInBrowser();
+  jest.mocked(getHostedAccountClient()!.auth.getUser).mockResolvedValueOnce({
+    data: { user: null }, error: { status: 401 },
+  } as never);
+  jest.mocked(openHostedAccountCache).mockResolvedValue(undefined);
+  await render(<HostedWebGate><AccountContent /></HostedWebGate>);
+  await waitFor(() => expect(screen.getByText('Sign in with SeedWorks')).toBeTruthy());
+  expect(screen.queryByText('Cached account data')).toBeNull();
+});
+
+it('never exposes the app while the initial account download is pending', async () => {
+  signedInBrowser();
+  jest.mocked(openHostedAccountCache).mockImplementationOnce(() => new Promise(() => {}));
+  await render(<HostedWebGate><AccountContent /></HostedWebGate>);
+  await waitFor(() => expect(screen.getByText('Loading your Coconut data from SeedWorks Cloud…')).toBeTruthy());
+  expect(screen.queryByText('Cached account data')).toBeNull();
+});
+
+it('refuses the cache if the session switches accounts while it is opening', async () => {
+  signedInBrowser();
+  const client = getHostedAccountClient()!;
+  const initial = await client.auth.getSession();
+  jest.mocked(client.auth.getSession)
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce({
+      data: { session: { ...initial.data.session, user: { id: '22222222-2222-4222-8222-222222222222' } } },
+    } as never);
+  jest.mocked(openHostedAccountCache).mockResolvedValue(undefined);
+  await render(<HostedWebGate><AccountContent /></HostedWebGate>);
+  await waitFor(() => expect(screen.getByText(/account changed while Coconut was loading/)).toBeTruthy());
+  expect(screen.queryByText('Cached account data')).toBeNull();
+});
+
+it('reloads rather than retaining cached data after a sign-out event', async () => {
+  const reload = signedInBrowser();
+  jest.mocked(openHostedAccountCache).mockResolvedValue(undefined);
+  await render(<HostedWebGate><AccountContent /></HostedWebGate>);
+  await waitFor(() => expect(screen.getByText('Verified account data')).toBeTruthy());
+  const subscribe = jest.mocked(getHostedAccountClient()!.auth.onAuthStateChange);
+  const onAuth = subscribe.mock.calls[subscribe.mock.calls.length - 1][0];
+  await act(async () => { onAuth('SIGNED_OUT', null); });
   expect(reload).toHaveBeenCalledTimes(1);
 });

@@ -3,7 +3,7 @@ import { HOSTED_WEB } from '../config/hosted-web';
 import { useAppData } from '../data/DataProvider';
 
 export function HostedWebSync() {
-  const { ready, syncPersonalAndRefresh, syncSharedAndRefresh } = useAppData();
+  const { ready, syncHostedAndRefresh } = useAppData();
 
   useEffect(() => {
     if (!HOSTED_WEB || !ready) return;
@@ -12,8 +12,7 @@ export function HostedWebSync() {
       if (running || navigator.onLine === false || document.visibilityState !== 'visible') return;
       running = true;
       try {
-        await syncPersonalAndRefresh();
-        await syncSharedAndRefresh();
+        await syncHostedAndRefresh();
       } catch {
         // The sync engine persists errors for display in Settings.
       } finally {
@@ -21,6 +20,7 @@ export function HostedWebSync() {
       }
     };
     const onVisible = () => { void sync(); };
+    onVisible();
     window.addEventListener('online', onVisible);
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
@@ -31,7 +31,7 @@ export function HostedWebSync() {
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [ready, syncPersonalAndRefresh, syncSharedAndRefresh]);
+  }, [ready, syncHostedAndRefresh]);
 
   return null;
 }

@@ -9,7 +9,7 @@ import { pullChanges } from './pull';
 import { pullSharedChanges } from './shared';
 import { getClient } from './supabase';
 import { EPOCH, nowIso } from './time';
-import { SHARED_LAST_SYNC_KEY, syncPersonalChanges, syncSharedChanges } from './engine';
+import { SHARED_LAST_SYNC_KEY } from './engine';
 import { scheduleSeedWorksUsage } from './usage-report';
 import { measureSyncPhase } from './performance';
 
@@ -26,12 +26,6 @@ export async function openHostedAccountCache(user: User, online: boolean): Promi
   if (await getMeta(BOOTSTRAP_KEY, db)) {
     if (!state.enabled) {
       await updateSyncState({ enabled: true }, db);
-    }
-    if (online) {
-      // Reconcile remote changes before app startup can auto-close a stale local month.
-      if (!await syncSharedChanges(db) || !await syncPersonalChanges(db)) {
-        throw new Error('Could not refresh your account before opening Coconut. Try again.');
-      }
     }
     return;
   }

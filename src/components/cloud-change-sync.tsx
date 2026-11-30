@@ -3,9 +3,10 @@ import { useAppData } from '../data/DataProvider';
 import { observeSyncActivity } from '../sync/activity';
 import { subscribeSyncChanges } from '../sync/change-notifications';
 import { createSyncScheduler } from '../sync/scheduler';
+import { HOSTED_WEB } from '../config/hosted-web';
 
 export function CloudChangeSync() {
-  const { ready, syncState, syncPersonalAndRefresh, syncSharedAndRefresh } = useAppData();
+  const { ready, syncState, syncPersonalAndRefresh, syncSharedAndRefresh, syncHostedAndRefresh } = useAppData();
   useEffect(() => {
     if (!ready || !syncState.enabled) return;
     let disposed = false;
@@ -14,6 +15,10 @@ export function CloudChangeSync() {
     let unsubscribe: (() => void) | undefined;
     const scheduler = createSyncScheduler(async () => {
       if (disposed || !isActive) return;
+      if (HOSTED_WEB) {
+        await syncHostedAndRefresh();
+        return;
+      }
       try {
         await syncPersonalAndRefresh();
       } finally {
@@ -47,6 +52,6 @@ export function CloudChangeSync() {
       scheduler.dispose();
     };
   }, [ready, syncState.enabled, syncState.supabaseUrl, syncState.apiKey,
-    syncPersonalAndRefresh, syncSharedAndRefresh]);
+    syncPersonalAndRefresh, syncSharedAndRefresh, syncHostedAndRefresh]);
   return null;
 }

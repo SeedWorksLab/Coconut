@@ -167,7 +167,12 @@ the upload is not atomic. The deployment verifies the updated checksum and
 deploys only the web bundle. Replacing assets alone does not trigger deployment.
 Do not rerun the old release-triggered run: it retains its old workflow revision.
 The new manual run uses attempt-specific Pages artifact names, avoiding duplicate
-artifacts on retries.
+artifacts on retries. Preparation/upload and deployment are separate jobs;
+deployment uses the successful preparation job's artifact name and checks its
+availability before deploying. Choose **Re-run failed jobs** to retry deployment
+without uploading another archive. The deployment job must not calculate its own
+artifact name from the current attempt, because a successful preparation job can
+belong to an earlier attempt.
 
 After deployment, test login and sync on `https://coconut.seedworkslab.de` and a
 normal reload in an existing session. Do not clear browser storage. No APK,

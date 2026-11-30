@@ -82,19 +82,20 @@ test('returning offline user uses only a completed, bound cache', async () => {
   expect(syncPersonalChanges).not.toHaveBeenCalled();
 });
 
-test('returning online user refreshes before opening a potentially stale month', async () => {
+test('returning online user opens the completed cache without waiting for network sync', async () => {
   jest.mocked(getMeta).mockResolvedValue('1');
   await openHostedAccountCache(user as never, true);
-  expect(syncSharedChanges).toHaveBeenCalledWith(db);
-  expect(syncPersonalChanges).toHaveBeenCalledWith(db);
-  expect(jest.mocked(syncPersonalChanges).mock.invocationCallOrder[0])
-    .toBeGreaterThan(jest.mocked(syncSharedChanges).mock.invocationCallOrder[0]);
+  expect(syncSharedChanges).not.toHaveBeenCalled();
+  expect(syncPersonalChanges).not.toHaveBeenCalled();
+  expect(pullChanges).not.toHaveBeenCalled();
+  expect(pullSharedChanges).not.toHaveBeenCalled();
 });
 
-test('a failed refresh keeps the cached app closed instead of changing financial history', async () => {
+test('an unavailable cloud does not keep a returning user out of the completed cache', async () => {
   jest.mocked(getMeta).mockResolvedValue('1');
   jest.mocked(syncPersonalChanges).mockRejectedValueOnce(new Error('offline'));
-  await expect(openHostedAccountCache(user as never, true)).rejects.toThrow('offline');
+  await expect(openHostedAccountCache(user as never, true)).resolves.toBeUndefined();
+  expect(syncPersonalChanges).not.toHaveBeenCalled();
 });
 
 test('custom cloud config is rejected before accessing the shared session', async () => {
