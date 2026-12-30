@@ -93,13 +93,13 @@ purpose = "Android APK signed with the debug keystore, for sideloading."
 # purpose = "Fedora/RHEL desktop package."
 # optional = true
 
-[[artifacts]]
-path = "release/*.zip"
-name = "coconut-{version}.zip"
-build_steps = ["Build Linux desktop app"]
-platform = "Linux"
-purpose = "Zipped desktop build."
-optional = true
+# [[artifacts]]
+# path = "release/*.zip"
+# name = "coconut-{version}.zip"
+# build_steps = ["Build Linux desktop app"]
+# platform = "Linux"
+# purpose = "Zipped desktop build."
+# optional = true
 
 [[artifacts]]
 path = "build/coconut-web.zip"
