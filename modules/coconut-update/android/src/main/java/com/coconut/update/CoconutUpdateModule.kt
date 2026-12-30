@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 class CoconutUpdateModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("CoconutUpdate")
+    Constant("supportedAbis") { android.os.Build.SUPPORTED_ABIS.toList() }
 
     AsyncFunction("downloadApk") Coroutine { url: String, version: String ->
       val context = appContext.reactContext

@@ -2,7 +2,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { getDatabase } from '../database/database';
 import { getSyncState, updateSyncState } from '../database/syncState';
-import { getMeta, setMeta } from '../database/syncMeta';
+import { getMeta, removeMeta, setMeta } from '../database/syncMeta';
 import { reconcileSharedTransactions } from '../database/sharedLinking';
 import { pushChanges, pushSettings, type PushResult } from './push';
 import { pullChanges, pullSettings, type PullResult } from './pull';
@@ -15,6 +15,15 @@ import { ensureSyncIdentity } from './identity';
 
 /** Watermark for the incremental shared-only sync, kept in `sync_meta`. */
 export const SHARED_LAST_SYNC_KEY = 'shared_last_sync_at';
+
+/**
+ * Forces the next shared sync to pull the full shared dataset. A user who just
+ * accepted an invitation could previously only see their own membership row
+ * under RLS, so every other row in the space predates their sync watermark.
+ */
+export async function resetSharedSyncWatermark(db?: SQLiteDatabase): Promise<void> {
+  await removeMeta(SHARED_LAST_SYNC_KEY, db ?? (await getDatabase()));
+}
 
 export interface SyncOutcome {
   pushed: PushResult;

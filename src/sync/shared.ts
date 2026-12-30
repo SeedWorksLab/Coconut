@@ -311,10 +311,12 @@ async function pushSharedRow(
   // requires the proposed row to also satisfy the shared table's SELECT policy,
   // which is membership/ownership-based and can never match a row that does not
   // exist yet (the first push of a new space always failed RLS). Existing rows
-  // keep the upsert so last-write-wins still merges diverged copies.
+  // use a plain update: an upsert would also evaluate INSERT RLS on the proposed
+  // row, which blocks legitimate non-owner updates such as an invitee accepting
+  // a pending membership.
   const table = client.from(adapter.remoteTable);
   const { error: writeError } = data
-    ? await table.upsert(payload, { onConflict: 'uuid' })
+    ? await table.update(payload).eq('uuid', entry.row_key)
     : await table.insert(payload);
   if (writeError) {
     throw new Error(`Shared push failed for ${adapter.remoteTable}: ${writeError.message}`);

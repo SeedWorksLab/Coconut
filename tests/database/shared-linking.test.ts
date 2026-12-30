@@ -109,12 +109,15 @@ function addExpense(
   fixture: Fixture,
   totalCents: number,
   splitOne: number,
-  splitTwo: number
+  splitTwo: number,
+  note: string | null = null
 ): { expenseId: number; uuid: string } {
   db.exec(
     `INSERT INTO shared_expenses
-       (space_id, period_id, description, total_amount_cents, date, paid_by_member_id, created_by_user_id)
-     VALUES (${fixture.spaceId}, ${fixture.periodId}, 'Dinner', ${totalCents}, '2026-09-10', ${fixture.memberOne}, 'user-1')`
+       (space_id, period_id, description, total_amount_cents, date, paid_by_member_id, note, created_by_user_id)
+     VALUES (${fixture.spaceId}, ${fixture.periodId}, 'Dinner', ${totalCents}, '2026-09-10', ${fixture.memberOne}, ${
+      note === null ? 'NULL' : `'${note}'`
+    }, 'user-1')`
   );
   const expenseId = (
     db.prepare('SELECT id FROM shared_expenses ORDER BY id DESC LIMIT 1').get() as { id: number }
@@ -136,11 +139,12 @@ function linkedTransactions(db: DatabaseSync): Array<{
   origin_type: string | null;
   origin_id: string | null;
   merchant: string;
+  note: string | null;
   budget_id: number | null;
 }> {
   return db
     .prepare(
-      `SELECT id, amount_cents, origin_type, origin_id, merchant, budget_id
+      `SELECT id, amount_cents, origin_type, origin_id, merchant, note, budget_id
          FROM transactions ORDER BY id ASC`
     )
     .all() as Array<{
@@ -149,6 +153,7 @@ function linkedTransactions(db: DatabaseSync): Array<{
     origin_type: string | null;
     origin_id: string | null;
     merchant: string;
+    note: string | null;
     budget_id: number | null;
   }>;
 }
@@ -242,6 +247,66 @@ describe('reconcileSharedTransactions', () => {
     await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
 
     expect(linkedTransactions(raw)).toHaveLength(0);
+  });
+});
+
+describe('mirror note', () => {
+  it('copies the shared expense note onto the linked transaction', async () => {
+    const raw = freshDb();
+    const fixture = seedSpace(raw);
+    seedMonth(raw);
+    addExpense(raw, fixture, 10000, 4000, 6000, 'Anniversary dinner');
+
+    await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
+
+    const linked = linkedTransactions(raw);
+    expect(linked).toHaveLength(1);
+    expect(linked[0].note).toBe('Anniversary dinner');
+  });
+
+  it('leaves the mirror note null when the shared expense has no note', async () => {
+    const raw = freshDb();
+    const fixture = seedSpace(raw);
+    seedMonth(raw);
+    addExpense(raw, fixture, 10000, 4000, 6000);
+
+    await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
+
+    expect(linkedTransactions(raw)[0].note).toBeNull();
+  });
+
+  it('updates the mirror note when the shared expense note changes', async () => {
+    const raw = freshDb();
+    const fixture = seedSpace(raw);
+    seedMonth(raw);
+    const { expenseId } = addExpense(raw, fixture, 10000, 4000, 6000, 'Initial note');
+    await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
+
+    raw.exec(`UPDATE shared_expenses SET note = 'Updated note' WHERE id = ${expenseId}`);
+    await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
+    expect(linkedTransactions(raw)[0].note).toBe('Updated note');
+
+    raw.exec(`UPDATE shared_expenses SET note = NULL WHERE id = ${expenseId}`);
+    await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
+    expect(linkedTransactions(raw)[0].note).toBeNull();
+  });
+
+  it('replaces the legacy placeholder on existing mirrors', async () => {
+    const raw = freshDb();
+    const fixture = seedSpace(raw);
+    seedMonth(raw);
+    addExpense(raw, fixture, 10000, 4000, 6000, 'Groceries for the week');
+
+    raw.exec(
+      `INSERT INTO transactions (month_key, date, amount_cents, merchant, note, origin_type, origin_id)
+       VALUES ('2026-09', '2026-09-10', 4000, 'Dinner', 'Shared expense', 'shared',
+               (SELECT uuid FROM shared_expenses LIMIT 1))`
+    );
+    await reconcileSharedTransactions('user-1', makeDbApi(raw) as never);
+
+    const linked = linkedTransactions(raw);
+    expect(linked).toHaveLength(1);
+    expect(linked[0].note).toBe('Groceries for the week');
   });
 });
 

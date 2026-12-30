@@ -4,7 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS } from '../../src/database/migrations';
 import { pushSharedChanges, pullSharedChanges } from '../../src/sync/shared';
 import { SHARED_REMOTE_COLUMNS } from '../../src/sync/shared-serialize';
-import { deleteSharedSpace } from '../../src/database/sharedSpaces';
+import {
+  acceptInvite,
+  addPendingMember,
+  createSharedSpace,
+  deleteSharedSpace,
+  getPendingInvitesForEmail,
+  getSpaceMembers,
+} from '../../src/database/sharedSpaces';
 import { reconcileSharedTransactions } from '../../src/database/sharedLinking';
 import { sqliteBatchFixture } from './sqlite-batch-fixture';
 
@@ -22,11 +29,12 @@ class FakeQuery {
   private comparisons: Array<[string, unknown]> = [];
   private orderSpecs: Array<{ column: string; ascending: boolean }> = [];
   private rangeSpec: { from: number; to: number } | null = null;
-  private mode: 'select' | 'delete' = 'select';
+  private mode: 'select' | 'delete' | 'update' = 'select';
+  private updatePayload: PostgrestRow | null = null;
 
   constructor(
     private readonly client: FakeClient,
-    private readonly table: string
+    readonly table: string
   ) {}
 
   select(_columns: string): this {
@@ -36,6 +44,12 @@ class FakeQuery {
 
   delete(): this {
     this.mode = 'delete';
+    return this;
+  }
+
+  update(payload: PostgrestRow): this {
+    this.mode = 'update';
+    this.updatePayload = payload;
     return this;
   }
 
@@ -124,6 +138,10 @@ class FakeQuery {
       }
       return { data: [], error: null };
     }
+    if (this.mode === 'update' && this.updatePayload) {
+      this.persist(this.updatePayload, 'update');
+      return { data: [], error: null };
+    }
     let rows = [...table.values()].filter((row) => this.matches(row));
     if (this.orderSpecs.length > 0) {
       rows = rows.sort((a, b) => {
@@ -149,7 +167,7 @@ class FakeQuery {
     return Promise.resolve({ data: data[0] ?? null, error: null });
   }
 
-  private persist(payload: PostgrestRow, method: 'insert' | 'upsert'): Promise<{ error: null }> {
+  private persist(payload: PostgrestRow, method: 'insert' | 'upsert' | 'update'): Promise<{ error: null }> {
     const columns = REMOTE_COLUMNS[this.table] ?? [];
     for (const key of Object.keys(payload)) {
       if (!columns.includes(key)) {
@@ -163,7 +181,11 @@ class FakeQuery {
     const table = this.client.tables.get(this.table);
     const key = String(payload.uuid ?? payload.row_key ?? payload.key);
     table?.set(key, payload);
-    const log = method === 'insert' ? this.client.insertLog : this.client.upsertLog;
+    const log = method === 'insert'
+      ? this.client.insertLog
+      : method === 'update'
+        ? this.client.updateLog
+        : this.client.upsertLog;
     log.push({ table: this.table, row: payload });
     return Promise.resolve({ error: null });
   }
@@ -187,6 +209,7 @@ class FakeQuery {
 class FakeClient {
   readonly tables = new Map<string, Map<string, PostgrestRow>>();
   readonly upsertLog: Array<{ table: string; row: PostgrestRow }> = [];
+  readonly updateLog: Array<{ table: string; row: PostgrestRow }> = [];
   readonly insertLog: Array<{ table: string; row: PostgrestRow }> = [];
 
   constructor() {
@@ -460,7 +483,7 @@ describe('pushSharedChanges', () => {
 
     await pushSharedChanges(client as never, makeDbApi(raw) as never, 'user-2');
 
-    const spacePayload = client.upsertLog.find(
+    const spacePayload = client.updateLog.find(
       (entry) => entry.table === 'shared_spaces'
     )?.row;
     expect(spacePayload).toBeDefined();
@@ -518,9 +541,65 @@ describe('pushSharedChanges', () => {
     raw.exec(`UPDATE shared_spaces SET name = 'Home renamed'`);
     await pushSharedChanges(client as never, makeDbApi(raw) as never, 'user-1');
 
-    expect(client.upsertLog).toHaveLength(1);
-    expect(client.upsertLog.find((entry) => entry.table === 'shared_spaces')?.row.owner_user_id).toBeUndefined();
+    expect(client.updateLog).toHaveLength(1);
+    expect(client.upsertLog).toHaveLength(0);
+    expect(client.updateLog.find((entry) => entry.table === 'shared_spaces')?.row.owner_user_id).toBeUndefined();
     expect(client.insertLog).toHaveLength(7);
+  });
+
+  it('updates an accepted invitation without triggering insert RLS and publishes it to the owner', async () => {
+    const ownerRaw = freshDb();
+    const ownerApi = makeDbApi(ownerRaw) as never;
+    const client = new FakeClient();
+    const spaceId = await createSharedSpace(
+      { name: 'Flat', ownerUserId: 'user-1', ownerEmail: 'one@example.com', ownerDisplayName: null },
+      ownerApi
+    );
+    await addPendingMember(spaceId, 'two@example.com', ownerApi);
+    await pushSharedChanges(client as never, ownerApi, 'user-1', { changesOnly: true });
+
+    const inviteeRaw = freshDb();
+    const inviteeApi = makeDbApi(inviteeRaw) as never;
+    await pullSharedChanges(client as never, inviteeApi);
+    expect(count(inviteeRaw, 'sync_outbox')).toBe(0);
+
+    const pending = await getPendingInvitesForEmail('two@example.com', inviteeApi);
+    expect(pending).toHaveLength(1);
+    await acceptInvite(pending[0].id, 'user-2', 'bob', inviteeApi);
+    client.insertLog.length = 0;
+    client.updateLog.length = 0;
+    client.upsertLog.length = 0;
+    const originalInsert = FakeQuery.prototype.insert;
+    const insertSpy = jest.spyOn(FakeQuery.prototype, 'insert').mockImplementation(function (
+      this: FakeQuery,
+      payload: PostgrestRow
+    ) {
+      if (this.table === 'shared_space_members') {
+        return Promise.reject(new Error('new row violates row level security policy'));
+      }
+      return originalInsert.call(this, payload);
+    });
+    try {
+      await pushSharedChanges(client as never, inviteeApi, 'user-2', { changesOnly: true });
+    } finally {
+      insertSpy.mockRestore();
+    }
+
+    expect(client.upsertLog).toHaveLength(0);
+    expect(client.insertLog).toHaveLength(0);
+    const accepted = client.updateLog.find(
+      (entry) => entry.table === 'shared_space_members'
+    )?.row;
+    expect(accepted?.user_id).toBe('user-2');
+    expect(accepted?.status).toBe('active');
+    expect(accepted?.display_name).toBe('bob');
+
+    const remoteMember = client.tables.get('shared_space_members')?.get(String(accepted?.uuid));
+    if (!remoteMember) throw new Error('Accepted member missing remotely');
+    remoteMember.updated_at = '2099-01-01T00:00:00.000Z';
+    await pullSharedChanges(client as never, ownerApi, '2026-01-01T00:00:00.000Z');
+    const members = await getSpaceMembers(spaceId, ownerApi);
+    expect(members.find((member) => member.userId === 'user-2')?.status).toBe('active');
   });
 
   it('does not resurrect splits another device replaced (stale member push)', async () => {

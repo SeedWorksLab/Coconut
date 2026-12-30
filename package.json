@@ -69,7 +69,7 @@
   "build": {
     "appId": "com.coconut.app",
     "productName": "Coconut",
-    "includeSubNodeModules": true,
+    "includeSubNodeModules": false,
     "directories": {
       "output": "release"
     },

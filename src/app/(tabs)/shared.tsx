@@ -53,6 +53,7 @@ import {
 } from '../../database/sharedExpenses';
 import { reconcileSharedTransactions } from '../../database/sharedLinking';
 import { pullSharedChanges } from '../../sync/shared';
+import { resetSharedSyncWatermark } from '../../sync/engine';
 import { buildPeriodReport } from '../../services/shared-expense-service';
 import { SharedHeaderMenu } from '../../components/shared-header-menu';
 import { AppDialog } from '../../components/app-dialog';
@@ -239,7 +240,11 @@ export default function SharedScreen() {
       setInviteOpen(false);
       setInviteEmail('');
       await loadSpace(selectedId);
-      await refresh();
+      try {
+        await syncSharedAndRefresh();
+      } catch {
+        setToast(t('shared.syncError'));
+      }
     } catch {
       setToast(t('shared.inviteError'));
     } finally {
@@ -254,13 +259,18 @@ export default function SharedScreen() {
     setBusy(true);
     try {
       await acceptInvite(member.id, sessionUser.id, settings.username ?? null);
+      await resetSharedSyncWatermark();
       await ensureOpenPeriod(member.spaceId);
       selectedRef.current = member.spaceId;
       const space = await getSharedSpace(member.spaceId);
       await setSelectedSpaceUuid(space?.uuid ?? null);
       await reconcileSharedTransactions(sessionUser.id);
+      try {
+        await syncSharedAndRefresh();
+      } catch {
+        setToast(t('shared.syncError'));
+      }
       await reload();
-      await refresh();
     } catch {
       setToast(t('shared.acceptError'));
     } finally {

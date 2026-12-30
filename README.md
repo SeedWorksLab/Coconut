@@ -114,6 +114,9 @@ its data; never uninstall it or clear its storage to resolve a build problem.
 
 Worklets and Reanimated are pinned to the installed Expo SDK's supported
 versions, rather than accepting whichever optional peer versions npm selects.
+See [distribution size and packaging](docs/package-size.md) for smaller Android
+APKs, desktop dependency isolation and required device acceptance checks.
+
 Run `npm run check:native-deps` after dependency changes; release builds also run
 this check before Android prebuild. When upgrading Expo, update these pins
 together with `expo/bundledNativeModules.json`'s recommendations and rebuild the

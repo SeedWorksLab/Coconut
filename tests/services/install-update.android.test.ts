@@ -37,3 +37,12 @@ test('rejects a release without an APK before starting any download', async () =
   await expect(installUpdate({ ...release, assets: [] })).rejects.toThrow('No APK');
   expect(downloadApk).not.toHaveBeenCalled();
 });
+
+test('downloads the matching ABI even when an incompatible APK is listed first', async () => {
+  jest.mocked(requireNativeModule).mockReturnValue({ downloadApk, supportedAbis: ['arm64-v8a', 'armeabi-v7a'] });
+  const assets = ['x86', 'arm64-v8a'].map((abi) => ({
+    name: `coconut-1.3.1-${abi}.apk`, url: `https://example.com/${abi}.apk`,
+  }));
+  await installUpdate({ ...release, assets });
+  expect(downloadApk).toHaveBeenCalledWith(assets[1].url, '1.3.1');
+});

@@ -12,6 +12,7 @@ interface LinkedSplitRow {
   amount_cents: number;
   date: string;
   description: string;
+  note: string | null;
 }
 
 interface LinkedTransactionRow {
@@ -97,7 +98,7 @@ async function reconcile(
   if (memberIds.length > 0) {
     const placeholders = memberIds.map(() => '?').join(', ');
     const splits = await database.getAllAsync<LinkedSplitRow>(
-      `SELECT e.uuid AS expense_uuid, s.amount_cents, e.date, e.description
+      `SELECT e.uuid AS expense_uuid, s.amount_cents, e.date, e.description, e.note
          FROM shared_expense_splits s
          JOIN shared_expenses e ON e.id = s.expense_id
         WHERE s.member_id IN (${placeholders}) AND e.deleted = 0`,
@@ -126,7 +127,7 @@ async function reconcile(
           amountCents: split.amount_cents,
           budgetId: null,
           merchant: split.description,
-          note: 'Shared expense',
+          note: split.note,
           attachment: null,
         },
         database

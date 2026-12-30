@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { builtinModules } from 'node:module';
+const { DESKTOP_DEPENDENCIES } = require('../../scripts/prepare-electron-app');
 
 interface PackageManifest {
   dependencies: Record<string, string>;
@@ -30,5 +31,6 @@ it('ships every external module required by the desktop main process', () => {
   for (const name of externalModules) {
     expect(manifest.dependencies[name]).toBeDefined();
     expect(manifest.devDependencies[name]).toBeUndefined();
+    expect(DESKTOP_DEPENDENCIES).toContain(name);
   }
 });

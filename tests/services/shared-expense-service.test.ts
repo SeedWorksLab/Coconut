@@ -2,6 +2,7 @@ import {
   buildPeriodReport,
   canFillRemaining,
   computeBalances,
+  deriveLinkedTransaction,
   fillRemainingSplit,
   formatBasisPoints,
   parsePercentToBasisPoints,
@@ -405,6 +406,38 @@ describe('settleBalances', () => {
       { fromMemberId: 2, toMemberId: 1, amountCents: 3000 },
       { fromMemberId: 3, toMemberId: 1, amountCents: 3000 },
     ]);
+  });
+});
+
+describe('deriveLinkedTransaction', () => {
+  it('mirrors the shared expense note onto the linked transaction', () => {
+    expect(
+      deriveLinkedTransaction(
+        {
+          date: '2026-09-10',
+          description: 'Dinner',
+          note: 'Birthday dinner',
+          uuid: 'expense-1',
+        },
+        { memberId: 1, amountCents: 4000 }
+      )
+    ).toEqual({
+      date: '2026-09-10',
+      amountCents: 4000,
+      merchant: 'Dinner',
+      note: 'Birthday dinner',
+      originType: 'shared',
+      originId: 'expense-1',
+    });
+  });
+
+  it('keeps the linked note null when the shared expense has no note', () => {
+    expect(
+      deriveLinkedTransaction(
+        { date: '2026-09-10', description: 'Dinner', note: null, uuid: 'expense-1' },
+        { memberId: 1, amountCents: 4000 }
+      ).note
+    ).toBeNull();
   });
 });
 

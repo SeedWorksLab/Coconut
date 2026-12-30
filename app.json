@@ -28,6 +28,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/with-small-apks",
       "expo-sqlite",
       "expo-router",
       "expo-sharing",

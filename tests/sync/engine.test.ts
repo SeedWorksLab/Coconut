@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { syncPersonalChanges, syncSharedChanges, syncNow } from '../../src/sync/engine';
+import { resetSharedSyncWatermark, syncPersonalChanges, syncSharedChanges, syncNow } from '../../src/sync/engine';
+import { getMeta, removeMeta, setMeta } from '../../src/database/syncMeta';
 import { pushChanges } from '../../src/sync/push';
 import { pullChanges } from '../../src/sync/pull';
 import { pullSharedChanges, pushSharedChanges } from '../../src/sync/shared';
@@ -13,6 +14,7 @@ jest.mock('../../src/database/syncState', () => ({
 jest.mock('../../src/database/syncMeta', () => ({
   getMeta: jest.fn().mockResolvedValue(null),
   setMeta: jest.fn().mockResolvedValue(undefined),
+  removeMeta: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../src/database/sharedLinking', () => ({
   reconcileSharedTransactions: jest.fn().mockResolvedValue({ removed: 0 }),
@@ -81,6 +83,16 @@ it.each(['shared', 'full'] as const)('allows a waiting %s sync to proceed after 
   await expect(waiting).resolves.not.toBeNull();
   expect(pullSharedChanges).toHaveBeenCalled();
   expect(reconcileSharedTransactions).toHaveBeenCalledWith('user-1', db);
+});
+
+it('pulls the full shared dataset after resetting the shared watermark', async () => {
+  await resetSharedSyncWatermark(db);
+  await syncSharedChanges(db);
+
+  expect(removeMeta).toHaveBeenCalledWith('shared_last_sync_at', db);
+  expect(getMeta).toHaveBeenCalledWith('shared_last_sync_at', db);
+  expect(pullSharedChanges).toHaveBeenCalledWith(expect.anything(), db, undefined);
+  expect(setMeta).toHaveBeenCalledWith('shared_last_sync_at', expect.any(String), db);
 });
 
 it('serializes simultaneous personal/shared/full syncs without deadlocking or suppressing one', async () => {

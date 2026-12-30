@@ -11,6 +11,7 @@ tag_prefix = "v"
 staging_dir = "build/releases"
 title = "{name} {version}"
 checksums = true
+ordered_assets = true
 
 [version]
 command = ["node", "scripts/update-version.js", "{version}"]
@@ -40,20 +41,23 @@ run = ["npm", "run", "check:native-deps"]
 
 [[build.steps]]
 name = "Generate native Android project"
+needs = ["Check Expo native animation compatibility"]
 run = ["npx", "expo", "prebuild", "--platform", "android", "--no-install", "--clean"]
 
 [[build.steps]]
 name = "Restore package.json"
+needs = ["Generate native Android project"]
 run = ["git", "restore", "package.json"]
 
 [[build.steps]]
 name = "Build release APK"
+needs = ["Restore package.json"]
 run = ["./gradlew", "assembleRelease", "--no-daemon"]
 cwd = "android"
 
-[[build.steps]]
-name = "Build Linux desktop app"
-run = ["npm", "run", "electron:build"]
+# [[build.steps]]
+# name = "Build Linux desktop app"
+# run = ["npm", "run", "electron:build"]
 
 [[build.steps]]
 name = "Build hosted Coconut web app"
@@ -62,32 +66,37 @@ run = ["npm", "run", "export:hosted-web"]
 [[artifacts]]
 path = "android/app/build/outputs/apk/release/app-release.apk"
 name = "coconut-{version}.apk"
+build_steps = ["Build release APK"]
 platform = "Android"
 purpose = "Android APK signed with the debug keystore, for sideloading."
 
-[[artifacts]]
-path = "release/*.AppImage"
-name = "coconut-{version}.AppImage"
-platform = "Linux"
-purpose = "Portable Linux desktop application (Electron AppImage)."
+#[[artifacts]]
+# path = "release/*.AppImage"
+# name = "coconut-{version}.AppImage"
+# build_steps = ["Build Linux desktop app"]
+# platform = "Linux"
+# purpose = "Portable Linux desktop application (Electron AppImage)."
 
-[[artifacts]]
-path = "release/*.deb"
-name = "coconut-{version}.deb"
-platform = "Linux"
-purpose = "Debian/Ubuntu desktop package."
-optional = true
+# [[artifacts]]
+# path = "release/*.deb"
+# name = "coconut-{version}.deb"
+# build_steps = ["Build Linux desktop app"]
+# platform = "Linux"
+# purpose = "Debian/Ubuntu desktop package."
+# optional = true
 
-[[artifacts]]
-path = "release/*.rpm"
-name = "coconut-{version}.rpm"
-platform = "Linux"
-purpose = "Fedora/RHEL desktop package."
-optional = true
+# [[artifacts]]
+# path = "release/*.rpm"
+# name = "coconut-{version}.rpm"
+# build_steps = ["Build Linux desktop app"]
+# platform = "Linux"
+# purpose = "Fedora/RHEL desktop package."
+# optional = true
 
 [[artifacts]]
 path = "release/*.zip"
 name = "coconut-{version}.zip"
+build_steps = ["Build Linux desktop app"]
 platform = "Linux"
 purpose = "Zipped desktop build."
 optional = true
@@ -95,5 +104,6 @@ optional = true
 [[artifacts]]
 path = "build/coconut-web.zip"
 name = "coconut-web-{version}.zip"
+build_steps = ["Build hosted Coconut web app"]
 platform = "Web"
 purpose = "Static web app for coconut.seedworkslab.de; GitHub Actions deploys stable published releases to Coconut Pages."

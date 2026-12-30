@@ -349,14 +349,14 @@ export function buildPeriodReport(input: BuildReportInput): SharedPeriodReportDa
 }
 
 export function deriveLinkedTransaction(
-  expense: { date: string; description: string; uuid: string | null },
+  expense: { date: string; description: string; note: string | null; uuid: string | null },
   split: SharedSplitRecord
-): { date: string; amountCents: number; merchant: string; note: string; originType: string; originId: string | null } {
+): { date: string; amountCents: number; merchant: string; note: string | null; originType: string; originId: string | null } {
   return {
     date: expense.date,
     amountCents: split.amountCents,
     merchant: expense.description,
-    note: 'Shared expense',
+    note: expense.note,
     originType: 'shared',
     originId: expense.uuid,
   };
